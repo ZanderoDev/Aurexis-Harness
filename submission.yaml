@@ -1,0 +1,25 @@
+name: aurexis-harness-gemini38
+# Local OmniRoute / OpenAI-compatible run:
+#   uv run python -m kit check /root/AI/Aurexis-Harness --env-file /root/.config/aurexis/agy-local.env --model-base-url http://127.0.0.1:20129/v1 --rebuild
+# Official PLE submission: change model_api to `google-cloud/gemini-3.8-flash` and remove `model_base_url`.
+model_api: openai-compatible/agy/gemini-3.8-flash
+model_base_url: https://llm.example.org/v1
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python 'websockets>=13.0' 'Pillow==13.0.0' 'pypdfium2==5.15.2'
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  # Valid Gemini 3.8 Flash thinking levels: low, medium (default), high. MINIMAL is unsupported.
+  REASONING_EFFORT: "high"
+  # Set ADAPTIVE_THINKING="1" to use medium on routine turns and escalate to high on planning/vision/audit/repair.
+  ADAPTIVE_THINKING: "0"
+  # Gemini 3.8 Flash supports up to 65,536 output tokens (1M context window).
+  MAX_OUTPUT_TOKENS: "65536"
+  MAX_AGENT_TURNS: "0"
+  MAX_TOTAL_OUTPUT_TOKENS: "0"
+  MAX_CROPS_PER_PAGE: "0"
+  STALL_WARN_TURNS: "8"
+  STALL_STOP_TURNS: "0"
+  MAX_FAILED_AUDITS: "0"
+  MAX_IDENTICAL_AUDIT_FAILURES: "0"
+  MAX_FAILED_ACTION_STREAK: "0"
