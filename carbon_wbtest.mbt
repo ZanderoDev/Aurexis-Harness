@@ -105,3 +105,18 @@ test "adaptive level responds to engineering risks, repair and deadline" {
   assert_true(effort_for("design", "medium") == "medium")
   assert_true(effort_for("work", "xhigh") == "medium")
 }
+
+///|
+test "routed models retain the gateway ID and send adaptive effort" {
+  for level in ["low", "medium", "high"] {
+    let req = request_body("c/gemini-4-carbon", [], level, 800000, stream=true)
+    assert_true(str(req, "model") == "c/gemini-4-carbon")
+    assert_true(str(req, "reasoning_effort") == level)
+    assert_true(field(req, "stream") == Json::boolean(true))
+    assert_true(
+      field(field(req, "stream_options"), "include_usage") == Json::boolean(true),
+    )
+  }
+  let other = request_body("c/other", [], "medium", 1024)
+  assert_true(field(other, "reasoning_effort") == @json.null)
+}

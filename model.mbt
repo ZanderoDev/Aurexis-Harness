@@ -17,9 +17,35 @@ extern "js" fn chat(
   #| (url,key,body,abort,ms,cb)=>{
   #| const {fetch,EnvHttpProxyAgent}=require('undici')
   #| const dispatcher=new EnvHttpProxyAgent({headersTimeout:ms,bodyTimeout:ms})
+  #| async function collect(r){
+  #|  if(!r.ok)return [r.status,'']
+  #|  if((r.headers.get('content-type')||'').includes('application/json'))return [r.status,await r.text()]
+  #|  const decoder=new TextDecoder()
+  #|  let buf='',text='',finish=null,usage,done=false
+  #|  function line(s){
+  #|    if(!s.startsWith('data:'))return
+  #|    const part=s.slice(5).trim()
+  #|    if(!part)return
+  #|    if(part==='[DONE]'){done=true;return}
+  #|    const x=JSON.parse(part)
+  #|    if(x.error)throw Error('stream failed')
+  #|    if(x.usage)usage=x.usage
+  #|    const c=x.choices?.[0]
+  #|    if(c){text+=c.delta?.content??c.message?.content??'';finish=c.finish_reason||finish}
+  #|  }
+  #|  for await(const b of r.body){
+  #|    buf+=decoder.decode(b,{stream:true})
+  #|    const lines=buf.split('\n');buf=lines.pop()
+  #|    for(const s of lines)line(s)
+  #|    if(done)break
+  #|  }
+  #|  line(buf+decoder.decode())
+  #|  if(!finish)throw Error('incomplete stream')
+  #|  return [200,JSON.stringify({choices:[{message:{role:'assistant',content:text},finish_reason:finish}],usage})]
+  #| }
   #| fetch(url,{method:'POST',body,dispatcher,redirect:'error',signal:AbortSignal.any([abort.signal,AbortSignal.timeout(ms)]),
   #| headers:{'Content-Type':'application/json',Authorization:'Bearer '+key}})
-  #| .then(async r=>[r.status,r.ok?await r.text():''])
+  #| .then(collect)
   #| .then(([status,s])=>cb(status,s),()=>cb(0,'')).finally(()=>dispatcher.destroy())}
 
 ///|
@@ -42,7 +68,7 @@ fn messages(
   let task : Json = { "type": "text", "text": assignment.stringify() }
   // Optional cross-family comparison uses its own manifest. Carbon caches
   // shared prefixes implicitly and never receives a cache_control field.
-  if env("MODEL_NAME").has_prefix("claude-") {
+  if model_leaf(env("MODEL_NAME")).has_prefix("claude-") {
     obj(system)["cache_control"] = { "type": "ephemeral" }
     obj(task)["cache_control"] = { "type": "ephemeral" }
   }
@@ -181,7 +207,8 @@ fn think(j : Job) -> Unit {
   let base = env("MODEL_BASE_URL").trim_end(chars="/").to_owned()
   let key = env("MODEL_API_KEY")
   if name == "" ||
-    env("MODEL_API") != "google-cloud/" + name ||
+    (env("MODEL_API") != "google-cloud/" + name &&
+      env("MODEL_API") != "openai-compatible/" + name) ||
     declared_model() != env("MODEL_API") ||
     key == "" ||
     base == "" {
@@ -210,6 +237,7 @@ fn think(j : Job) -> Unit {
     messages(j, stage, turns_left, tokens_left),
     level,
     tokens_left,
+    stream=env("MODEL_API").has_prefix("openai-compatible/"),
   )
   let started = now()
   j.log(

@@ -128,19 +128,29 @@ fn effort_for(stage : String, override_level : String) -> String {
 }
 
 ///|
+fn model_leaf(name : String) -> String {
+  name.split("/").to_array().last().unwrap_or("").to_owned()
+}
+
+///|
 fn request_body(
   name : String,
   msgs : Array[Json],
   level : String,
   remaining : Int32,
+  stream? : Bool = false,
 ) -> Json {
   let req : Json = {
     "model": name,
     "messages": msgs,
     "max_tokens": remaining.min(32768),
-    "stream": false,
+    "stream": stream,
   }
-  if name.has_prefix("gemini-") || name.has_prefix("claude-") {
+  if stream {
+    obj(req)["stream_options"] = { "include_usage": true }
+  }
+  let leaf = model_leaf(name)
+  if leaf.has_prefix("gemini-") || leaf.has_prefix("claude-") {
     obj(req)["reasoning_effort"] = Json::string(level)
   }
   req

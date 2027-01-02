@@ -12,7 +12,7 @@ Manifest memilih `google-cloud/gemini-4-carbon`. Kit memasok nama model, URL pro
 | `AURAZAN_TURNS` | `"220"` | Jumlah percobaan per tugas termasuk retry, maksimum 600. |
 | `AURAZAN_OUTPUT_TOKENS` | `"800000"` | Batas kumulatif lokal berdasarkan completion_tokens yang dilaporkan, maksimum 800.000. Tidak mencakup biaya input atau panggilan yang kehilangan laporan usage. |
 
-Anggaran lokal ini merupakan pilihan desain yang perlu diukur. Setiap permintaan memakai Chat Completions non-streaming dengan batas terkecil antara 32.768 token dan sisa anggaran keluaran. Jangan memasukkan kunci atau menimpa variabel `MODEL_*` di manifest. Lihat [alur Carbon dan rancangan eksperimen](AuraZan-Design.md#gemini-4-carbon).
+Anggaran lokal ini merupakan pilihan desain yang perlu diukur. Mode `google-cloud` memakai Chat Completions non-streaming. Mode lokal `openai-compatible` meminta streaming SSE dengan statistik penggunaan. Untuk nama seperti `c/gemini-4-carbon`, AuraZan mempertahankan ID lengkap dan mengirim `reasoning_effort` sesuai tahap. Kedua mode memakai batas terkecil antara 32.768 token dan sisa anggaran keluaran. Jangan memasukkan kunci atau menimpa variabel `MODEL_*` di manifest. Lihat [alur Carbon dan rancangan eksperimen](AuraZan-Design.md#gemini-4-carbon).
 
 ## Jalankan
 
