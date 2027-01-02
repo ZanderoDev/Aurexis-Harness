@@ -2,6 +2,18 @@
 
 Entry MoonBit untuk Physical-Engineering’s Last Exam. Status pengembangan lokal per 2 Januari 2027 WIB. Source dapat dibangun. Hasil dev resmi, skor, dan kelulusan final belum tersedia.
 
+## Gemini 4 Carbon untuk Stage 1
+
+Manifest memilih `google-cloud/gemini-4-carbon`. Kit memasok nama model, URL proksi dan kredensial saat berjalan. AuraZan menolak ketidakcocokan identitas dengan manifest. Tidak ada pergantian model otomatis.
+
+| Variabel dalam `submission.yaml` | Nilai awal | Pengaruh |
+|---|---|---|
+| `AURAZAN_EFFORT` | `"adaptive"` | Memilih low, medium atau high per panggilan. Untuk eksperimen gunakan satu level tetap. Nilai lain kembali ke mode adaptif. |
+| `AURAZAN_TURNS` | `"220"` | Jumlah percobaan per tugas termasuk retry, maksimum 600. |
+| `AURAZAN_OUTPUT_TOKENS` | `"800000"` | Batas kumulatif lokal berdasarkan completion_tokens yang dilaporkan, maksimum 800.000. Tidak mencakup biaya input atau panggilan yang kehilangan laporan usage. |
+
+Anggaran lokal ini merupakan pilihan desain yang perlu diukur. Setiap permintaan memakai Chat Completions non-streaming dengan batas terkecil antara 32.768 token dan sisa anggaran keluaran. Jangan memasukkan kunci atau menimpa variabel `MODEL_*` di manifest. Lihat [alur Carbon dan rancangan eksperimen](AuraZan-Design.md#gemini-4-carbon).
+
 ## Jalankan
 
 Gunakan Linux x86-64, bash, curl, tar, coreutils, dan Node 22.23.3 beserta npm. Untuk build resmi, kit menyediakan lingkungan ini. Dari root entry jalankan perintah berikut.
@@ -19,13 +31,11 @@ Untuk pengembangan dengan SDK yang sama di PATH, jalankan `moon check --target j
 
 ## Uji resmi
 
-Pisahkan dua root Git bersaudara, `ple/` dan `AuraZan-Harness/`. Ekstrak paket, lalu dari direktori induk lakukan langkah berikut. Gunakan identitas Git Anda.
+Pisahkan dua root Git bersaudara, `ple/` dan `AuraZan-Harness/`. Untuk checkout baru, jalankan dari direktori induk.
 
 ```bash
 git clone https://github.com/google-research/ple.git ple
-git -C AuraZan-Harness init -b main
-git -C AuraZan-Harness add -A
-git -C AuraZan-Harness commit -m "Build AuraZan Harness for PLE"
+git clone https://github.com/ZanderoDev/AuraZan-Harness.git
 cd ple
 uv run python -m kit models
 uv run python -m kit validate ../AuraZan-Harness
@@ -53,7 +63,7 @@ uv run python -m kit artifacts ../AuraZan-Harness
 git -C ../AuraZan-Harness rev-parse HEAD
 ```
 
-Cari teks `ready to submit` dan periksa semua peringatan. Kode keluar 0 saja tidak cukup. Pastikan commit yang diserahkan berisi source dan direktori artifacts/ yang sudah diekspor. Jangan mengirim ZIP ini sebagai pengganti repo GitHub dan Writeup. Lihat [desain, audit, batasan dan rencana evaluasi](AuraZan-Design.md).
+Cari teks `ready to submit` dan periksa semua peringatan. Kode keluar 0 saja tidak cukup. Pastikan commit yang diserahkan berisi source dan direktori artifacts/ yang sudah diekspor. Jangan mengirim ZIP sebagai pengganti repo GitHub dan Writeup. Lihat [desain, audit, batasan dan rencana evaluasi](AuraZan-Design.md).
 
 ## Lisensi
 

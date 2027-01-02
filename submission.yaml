@@ -1,4 +1,8 @@
 name: aurazan-harness
-model_api: google-cloud/claude-opus-5-5
+model_api: google-cloud/gemini-4-carbon
 install: cd {src} && bash install.sh
 serve: cd {src} && exec node aurazan.cjs
+env:
+  AURAZAN_EFFORT: "adaptive"
+  AURAZAN_TURNS: "220"
+  AURAZAN_OUTPUT_TOKENS: "800000"

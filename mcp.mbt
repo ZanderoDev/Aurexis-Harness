@@ -222,9 +222,10 @@ fn use_tool(j : Job, a : Json, cb : (Json) -> Unit) -> Unit {
       let data = str(part, "data")
       if str(part, "type") == "image" &&
         ["image/jpeg", "image/png", "image/webp"].contains(mime) &&
-        data.length() < 4000000 {
-        j.image(mime, data)
-        obj(part)["data"] = Json::string("image attached")
+        data != "" {
+        obj(part)["data"] = Json::string(
+          j.image(mime, data, { "tool": key, "sha256": digest(data) }),
+        )
       }
     }
     cb(r)

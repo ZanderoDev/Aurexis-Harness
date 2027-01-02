@@ -1,11 +1,14 @@
 ///|
-fn Job::image(j : Job, mime : String, data : String) -> Unit {
+fn Job::image(j : Job, mime : String, data : String, source : Json) -> String {
   if j.images.length() < 3 && data.length() <= 5000000 {
+    j.image_index.push(source)
     j.images.push({
       "type": "image_url",
       "image_url": { "url": "data:" + mime + ";base64," + data },
     })
+    return "attachment \{j.images.length()}"
   }
+  "omitted due to image limits. Request a smaller crop or fewer images."
 }
 
 ///|
@@ -36,7 +39,15 @@ fn request_file(j : Job, a : Json, cb : (Json) -> Unit) -> Unit raise {
       !flag(a, "metadata_only") {
       pixels(data, kind == "pdf", a, fn(info, img) {
         if img != "" {
-          j.image("image/jpeg", img)
+          let label = j.image("image/jpeg", img, {
+            "path": path,
+            "page": field(info, "page"),
+            "crop": field(info, "crop"),
+            "zoom": field(info, "zoom"),
+            "sha256": digest(data),
+          })
+          obj(info)["path"] = Json::string(path)
+          obj(info)["image_at_capture"] = Json::string(label)
         }
         cb(info)
       })
@@ -296,6 +307,18 @@ fn decide(j : Job, raw : String) -> Unit {
     )
     later(10, fn() { think(j) })
     return
+  }
+  j.images.clear()
+  j.image_index.clear()
+  if field(plan, "pin") is Array(ids) {
+    if !pin_sources(j.pinned, j.hist, ids) {
+      j.observe(
+        "pin",
+        bad(
+          "Unknown observation or more than six pins. Previous list retained.",
+        ),
+      )
+    }
   }
   for k, v in obj(field(plan, "remember")) {
     if is_id(k) && (j.notes.contains(k) || j.notes.length() < 60) {

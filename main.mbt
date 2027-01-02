@@ -53,6 +53,8 @@ struct Job {
   mut repeats : Int32
   mut last : String
   hist : Array[Json]
+  pinned : Array[Json]
+  image_index : Array[Json]
   images : Array[Json]
   targets : Map[String, String]
   drafts : Map[String, Draft]
@@ -93,6 +95,8 @@ fn new_job(w : Socket, t : Json) -> Job {
     repeats: 0,
     last: "",
     hist: [],
+    pinned: [],
+    image_index: [],
     images: [],
     targets: Map([]),
     drafts: Map([]),
