@@ -18,6 +18,11 @@ extern "js" fn chat(
   #| const {fetch,EnvHttpProxyAgent}=require('undici')
   #| const dispatcher=new EnvHttpProxyAgent({headersTimeout:ms,bodyTimeout:ms})
   #| async function collect(r){
+  #|  if(r.status===429){
+  #|    const h=(r.headers.get('retry-after')||'').trim()
+  #|    const ms=/^\d+$/.test(h)?Number(h)*1000:Date.parse(h)-Date.now()
+  #|    return [429,JSON.stringify({retry_ms:Math.min(2147483647,Math.max(0,ms||0))})]
+  #|  }
   #|  if(!r.ok)return [r.status,'']
   #|  if((r.headers.get('content-type')||'').includes('application/json'))return [r.status,await r.text()]
   #|  const decoder=new TextDecoder()
@@ -139,6 +144,15 @@ fn count_token(u : Json, key : String) -> Double {
 }
 
 ///|
+fn retry_delay(status : Int32, attempt : Int32, retry_ms : Int32) -> Int32 {
+  if status == 429 {
+    (15000 * (1 << attempt)).max(retry_ms)
+  } else {
+    1000 * (1 << attempt)
+  }
+}
+
+///|
 fn reply(j : Job, status : Int32, body : String) -> Unit {
   if j.ended {
     return
@@ -170,9 +184,9 @@ fn reply(j : Job, status : Int32, body : String) -> Unit {
       (choices.is_empty() || str(choices[0], "finish_reason") == "")
     )
   if retry && j.retries < 4 {
-    let delay = 1000 * (1 << j.retries)
+    let delay = retry_delay(status, j.retries, intv(r, "retry_ms", 0))
     j.retries += 1
-    j.log("gateway retry \{j.retries}, status \{status}")
+    j.log("gateway retry \{j.retries}, status \{status}, delay_ms=\{delay}")
     if j.left() <= j.reserve + delay.to_double() / 1000 {
       j.end("gateway retry budget")
       return
@@ -207,8 +221,10 @@ fn think(j : Job) -> Unit {
   let base = env("MODEL_BASE_URL").trim_end(chars="/").to_owned()
   let key = env("MODEL_API_KEY")
   if name == "" ||
-    (env("MODEL_API") != "google-cloud/" + name &&
-      env("MODEL_API") != "openai-compatible/" + name) ||
+    (
+      env("MODEL_API") != "google-cloud/" + name &&
+      env("MODEL_API") != "openai-compatible/" + name
+    ) ||
     declared_model() != env("MODEL_API") ||
     key == "" ||
     base == "" {

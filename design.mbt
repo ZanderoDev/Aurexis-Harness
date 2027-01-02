@@ -105,7 +105,14 @@ fn design_case(
         demand(t.x >= 0, "negative tolerance")
         t.x
       }
-      let m = finite(delta + tol)
+      // Snap only roundoff-sized deficits; explicit tolerance stays exact.
+      let raw = finite(delta + tol)
+      let roundoff = 8.0 * 2.220446049250313e-16 * a.x.abs().max(b.x.abs())
+      let m = if field(c, "tol") == @json.null && raw < 0 && -raw <= roundoff {
+        0.0
+      } else {
+        raw
+      }
       let rel = m / a.x.abs().max(b.x.abs()).max(1.0e-30)
       if !margins.contains(id) || rel < margins[id] {
         margins[id] = rel
@@ -189,8 +196,8 @@ fn optimize(spec : Json) -> Json raise {
       "objective sense",
     )
   }
-  let cases = rows(spec, "cases")
-  let candidates = rows(spec, "choices")
+  let cases = rows(spec, "cases").copy()
+  let candidates = rows(spec, "choices").copy()
   if cases.is_empty() {
     cases.push({ "id": "base" })
   }

@@ -155,7 +155,10 @@ fn workbook(sheets : Array[Json]) -> String raise {
               !f.contains("[") && !f.contains("#REF!") && !f.is_empty(),
               "bad formula",
             )
-            let cache = "<v>\{formula.ref_value(id)}</v>"
+            let cache = "<v>\{formula.ref_value(id)}</v>" catch {
+                SpreadsheetRequired => ""
+                e => raise e
+              }
             "<f>\{xml(f)}</f>" + cache
           }
           Null => continue

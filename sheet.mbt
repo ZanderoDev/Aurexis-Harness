@@ -2,6 +2,11 @@
 // Unsupported expressions must be left to a task spreadsheet application.
 
 ///|
+suberror Recalculate {
+  SpreadsheetRequired
+}
+
+///|
 struct Formula {
   text : String
   mut at : Int32
@@ -60,6 +65,7 @@ fn Formula::ref_value(f : Formula, id : String) -> Double raise {
   )
   guard f.cells.get(id) is Some(c) else { fail("missing numeric cell " + id) }
   f.visiting[id] = true
+  defer f.visiting.remove(id)
   let x = match c {
     Number(_, ..) => num(c)
     Object(_) if str(c, "number") != "" =>
@@ -82,7 +88,6 @@ fn Formula::ref_value(f : Formula, id : String) -> Double raise {
     }
     _ => fail("non-numeric reference " + id)
   }
-  f.visiting.remove(id)
   f.cache[id] = finite(x)
   x
 }
@@ -103,6 +108,9 @@ fn Formula::expression(
   } else {
     let t = f.token()
     if f.take("(") {
+      if !["SUM", "AVERAGE", "MIN", "MAX"].contains(t) {
+        raise SpreadsheetRequired
+      }
       let (a, r) = cell_xy(f.token())
       demand(f.take(":"), "use a single rectangular range")
       let (b, s) = cell_xy(f.token())
@@ -114,21 +122,33 @@ fn Formula::expression(
         "bad range",
       )
       let mut sum = 0.0
-      let mut low = 1.0e300
-      let mut high = -1.0e300
+      let mut count = 0
+      let mut low = 0.0
+      let mut high = 0.0
       for i in a..<(b + 1) {
         for j in r..<(s + 1) {
-          let v = f.ref_value(col_name(i) + j.to_string())
+          let id = col_name(i) + j.to_string()
+          match f.cells.get(id) {
+            None | Some(Null) | Some(String(_)) => continue
+            _ => ()
+          }
+          let v = f.ref_value(id)
           sum += v
-          low = low.min(v)
-          high = high.max(v)
+          low = if count == 0 { v } else { low.min(v) }
+          high = if count == 0 { v } else { high.max(v) }
+          count += 1
         }
       }
       match t {
         "SUM" => sum
         "MAX" => high
         "MIN" => low
-        "AVERAGE" => sum / ((b - a + 1) * (s - r + 1)).to_double()
+        "AVERAGE" => {
+          if count == 0 {
+            raise SpreadsheetRequired
+          }
+          sum / count.to_double()
+        }
         _ => fail("unsupported formula function")
       }
     } else if t[0].to_int() >= 65 {

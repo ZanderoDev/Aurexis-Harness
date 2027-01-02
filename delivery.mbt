@@ -48,7 +48,9 @@ fn expand(
   deps : Map[String, String],
 ) -> String raise {
   let b = StringBuilder()
-  let re = @string.Regex::Regex("\\{\\{([A-Za-z0-9_.:\\-]+)\\}\\}")
+  let re = @string.Regex::Regex(
+    "\\{\\{[ \\t]*([A-Za-z0-9_.:\\-]+)[ \\t]*\\}\\}",
+  )
   let mut rest = s[:]
   while re.execute(rest) is Some(m) {
     b.write_string(m.before().to_owned())

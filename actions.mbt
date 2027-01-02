@@ -148,11 +148,7 @@ fn act(j : Job, a : Json, cb : (Json) -> Unit) -> Unit raise {
       let cmd = required(a, "command")
       demand(
         cmd.length() < 300000 &&
-        !cmd.contains("/verifier/") &&
-        !cmd.contains("/tests/") &&
-        !cmd.contains("/proc/") &&
-        !cmd.contains("/opt/harness") &&
-        !cmd.contains(".git/"),
+        !shell_paths(cmd).split("\n").any(fn(p) { reserved_path(p.to_owned()) }),
         "only authorized project assets and calculations",
       )
       j.exec(cmd, intv(a, "seconds", 120), cb)
@@ -160,12 +156,7 @@ fn act(j : Job, a : Json, cb : (Json) -> Unit) -> Unit raise {
     "read" => request_file(j, a, cb)
     "search" => cb(tool_search(j, str(a, "query"), intv(a, "offset", 0)))
     "mcp" => use_tool(j, a, cb)
-    "study" => {
-      let id = required(a, "id")
-      demand(is_id(id), "bad study id")
-      j.blocked[id] = "study pending or invalid"
-      study(j, a, cb)
-    }
+    "study" => study(j, a, cb)
     "inspect" => {
       let id = str(a, "id")
       cb({ "spec": j.specs.get(id), "active": j.studies.get(id) })

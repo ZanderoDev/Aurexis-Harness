@@ -121,15 +121,51 @@ fn drawing(a : Json, as_pdf : Bool) -> String raise {
 }
 
 ///|
-fn memo_page(p : Pdf, title : String, i : Int32) -> Surface {
+fn wrap_lines(c : Surface, text : String) -> Array[String] {
+  let lines : Array[String] = []
+  let mut line = ""
+  for word in text.split(" ") {
+    let next = if line == "" {
+      word.to_owned()
+    } else {
+      line + " " + word.to_owned()
+    }
+    if measure(c, next) > 518 {
+      if line != "" {
+        lines.push(line)
+      }
+      line = ""
+      for ch in word {
+        if measure(c, line + ch.to_string()) > 518 {
+          lines.push(line)
+          line = ""
+        }
+        line += ch.to_string()
+      }
+    } else {
+      line = next
+    }
+  }
+  lines.push(line)
+  lines
+}
+
+///|
+fn memo_page(p : Pdf, title : String, i : Int32) -> (Surface, Double) raise {
   let c = page(p, 612, 792)
-  pen(c, "#115560", 1)
-  line_to(c, 46, 64, 566, 64)
   pen(c, "#102b41", 16)
-  draw_text(c, clip(title, 48), 46, 48)
+  let lines = wrap_lines(c, title.replace_all(old="\n", new=" "))
+  demand(lines.length() <= 12, "memo title exceeds 12 lines")
+  let mut y = 48.0
+  for line in lines {
+    draw_text(c, line, 46, y)
+    y += 20
+  }
+  pen(c, "#115560", 1)
+  line_to(c, 46, y - 4, 566, y - 4)
   pen(c, "#526673", 9)
   draw_text(c, "Engineering memorandum    /    \{i}", 46, 758)
-  c
+  (c, y + 24)
 }
 
 ///|
@@ -138,45 +174,23 @@ fn memo(title : String, text : String) -> String raise {
   fonts()
   let doc = new_pdf()
   let mut i = 1
-  let mut c = memo_page(doc, title, i)
-  let mut y = 92.0
+  let (first, start) = memo_page(doc, title, i)
+  let mut c = first
+  let mut y = start
   for paragraph in text.split("\n") {
     let heading = paragraph.has_prefix("#")
     let size = if heading { 13.0 } else { 10.5 }
     let color = if heading { "#115560" } else { "#142839" }
     pen(c, color, size)
-    let lines : Array[String] = []
-    let mut line = ""
-    for word in paragraph.split(" ") {
-      let next = if line == "" {
-        word.to_owned()
-      } else {
-        line + " " + word.to_owned()
-      }
-      if measure(c, next) > 518 {
-        if line != "" {
-          lines.push(line)
-        }
-        line = ""
-        for ch in word {
-          if measure(c, line + ch.to_string()) > 518 {
-            lines.push(line)
-            line = ""
-          }
-          line += ch.to_string()
-        }
-      } else {
-        line = next
-      }
-    }
-    lines.push(line)
+    let lines = wrap_lines(c, paragraph.to_owned())
     for s in lines {
       if y > 724 {
         end_page(doc)
         i += 1
-        c = memo_page(doc, title, i)
+        let (next, top) = memo_page(doc, title, i)
+        c = next
         pen(c, color, size)
-        y = 92
+        y = top
       }
       draw_text(c, s, 46, y)
       y += size * 1.43

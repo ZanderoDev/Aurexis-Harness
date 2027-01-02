@@ -138,6 +138,15 @@ fn safe_member(path : String) -> Bool {
 }
 
 ///|
+// Check literal operands. The sandbox is responsible for enforcing isolation.
+extern "js" fn reserved_path(path : String) -> Bool =
+  #| p=>/^\/(?:tests|verifier|proc|opt\/harness)(?:\/|$)/.test(p)||/(?:^|\/)\.git(?:\/|$)/.test(p)
+
+///|
+extern "js" fn shell_paths(cmd : String) -> String =
+  #| cmd=>cmd.replace(/\\\n/g,'').split(/[\s"'\x60=;|&<>(){},:]+/).map(s=>require('node:path').posix.normalize(s)).join("\n")
+
+///|
 fn absolute(wd : String, p : String) -> String raise {
   let rel = p.strip_prefix("./").unwrap_or(p[:]).to_owned()
   let path = if rel.has_prefix("/") {
@@ -150,6 +159,7 @@ fn absolute(wd : String, p : String) -> String raise {
   demand(
     path.has_prefix("/") &&
     safe_member(path[1:].to_owned()) &&
+    !reserved_path(path) &&
     byte_len(path) <= 1024,
     "unsafe path",
   )
