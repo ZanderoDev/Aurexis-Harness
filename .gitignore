@@ -1,4 +1,11 @@
-__pycache__/
-*.pyc
+_build/
+.mooncakes/
+target/
+node_modules/
 *.env
-.venv/
+.env*
+*.pem
+__pycache__/
+*.log
+aurazan.cjs
+pkg.generated.mbti
