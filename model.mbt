@@ -14,44 +14,7 @@ extern "js" fn chat(
   timeout : Int32,
   cb : (Int32, String) -> Unit,
 ) -> Unit =
-  #| (url,key,body,abort,ms,cb)=>{
-  #| const {fetch,EnvHttpProxyAgent}=require('undici')
-  #| const dispatcher=new EnvHttpProxyAgent({headersTimeout:ms,bodyTimeout:ms})
-  #| async function collect(r){
-  #|  if(r.status===429){
-  #|    const h=(r.headers.get('retry-after')||'').trim()
-  #|    const ms=/^\d+$/.test(h)?Number(h)*1000:Date.parse(h)-Date.now()
-  #|    return [429,JSON.stringify({retry_ms:Math.min(2147483647,Math.max(0,ms||0))})]
-  #|  }
-  #|  if(!r.ok)return [r.status,'']
-  #|  if((r.headers.get('content-type')||'').includes('application/json'))return [r.status,await r.text()]
-  #|  const decoder=new TextDecoder()
-  #|  let buf='',text='',finish=null,usage,done=false
-  #|  function line(s){
-  #|    if(!s.startsWith('data:'))return
-  #|    const part=s.slice(5).trim()
-  #|    if(!part)return
-  #|    if(part==='[DONE]'){done=true;return}
-  #|    const x=JSON.parse(part)
-  #|    if(x.error)throw Error('stream failed')
-  #|    if(x.usage)usage=x.usage
-  #|    const c=x.choices?.[0]
-  #|    if(c){text+=c.delta?.content??c.message?.content??'';finish=c.finish_reason||finish}
-  #|  }
-  #|  for await(const b of r.body){
-  #|    buf+=decoder.decode(b,{stream:true})
-  #|    const lines=buf.split('\n');buf=lines.pop()
-  #|    for(const s of lines)line(s)
-  #|    if(done)break
-  #|  }
-  #|  line(buf+decoder.decode())
-  #|  if(!finish)throw Error('incomplete stream')
-  #|  return [200,JSON.stringify({choices:[{message:{role:'assistant',content:text},finish_reason:finish}],usage})]
-  #| }
-  #| fetch(url,{method:'POST',body,dispatcher,redirect:'error',signal:AbortSignal.any([abort.signal,AbortSignal.timeout(ms)]),
-  #| headers:{'Content-Type':'application/json',Authorization:'Bearer '+key}})
-  #| .then(collect)
-  #| .then(([status,s])=>cb(status,s),()=>cb(0,'')).finally(()=>dispatcher.destroy())}
+  #| (...args)=>require('./gateway.cjs').chat(...args)
 
 ///|
 fn messages(
@@ -103,6 +66,13 @@ fn messages(
     .keys()
     .filter(fn(p) { !j.verified.contains(p) })
     .to_array()
+  let mut control = focus(stage)
+  if j.retries > 0 {
+    control += " The previous call failed. Keep evidence notes brief and return one small, complete action. Do not attempt a full document in this turn."
+  }
+  if stage == "visual" && j.verified.is_empty() {
+    control += " Record only decisive dimensions now. Start a usable baseline with the available evidence before requesting further crops unless a required input is missing."
+  }
   let ctx : Json = {
     "pinned": pins,
     "observations": recent,
@@ -122,7 +92,7 @@ fn messages(
     "elapsed": (now() - j.start).to_int(),
     "output_tokens_left": tokens_left,
     "phase": stage,
-    "control": focus(stage),
+    "control": control,
   }
   let parts : Array[Json] = [task]
   parts.append(j.images)
@@ -153,6 +123,63 @@ fn retry_delay(status : Int32, attempt : Int32, retry_ms : Int32) -> Int32 {
 }
 
 ///|
+fn retryable(status : Int32, diag : Json) -> Bool {
+  let code = str(diag, "code").to_lower()
+  if [
+      "invalid_api_key", "invalid_request_error", "insufficient_quota", "insufficient_balance",
+      "model_not_found", "context_length_exceeded", "unsupported_parameter", "invalid_max_tokens",
+      "missing_required_field", "invalid_json", "content_policy_violation", "auth_rate_limited",
+    ].contains(code) {
+    return false
+  }
+  let effective = if status == 200 {
+    intv(diag, "upstream_status", 200)
+  } else {
+    status
+  }
+  effective == 0 ||
+  effective == 408 ||
+  effective == 409 ||
+  effective == 429 ||
+  effective >= 500 ||
+  (effective == 200 && str(diag, "kind") != "")
+}
+
+///|
+fn stream_limit(stage : String, remaining : Int32, retries : Int32) -> Int32 {
+  let cap = if stage == "visual" || stage == "split" { 8192 } else { 16384 }
+  remaining.min((cap >> retries.min(3)).max(2048))
+}
+
+///|
+// Only a validated action batch breaks the streak, including mixed errors.
+fn failed_call(j : Job, reason : String) -> Bool {
+  j.retries += 1
+  j.log("call \{j.turns} rejected=\{reason} consecutive=\{j.retries}/4")
+  if j.retries >= 4 {
+    j.end("4 consecutive failed model calls. Last failure: " + reason)
+    return true
+  }
+  false
+}
+
+///|
+fn reject_reply(j : Job, kind : String, code : String) -> Unit {
+  j.failures += 1
+  let reason = kind + " code=" + code
+  j.observe(
+    kind,
+    bad(
+      reason +
+      ". No action executed. Return a single JSON object containing 1 to 10 actions.",
+    ),
+  )
+  if !failed_call(j, reason) {
+    later(10, fn() { think(j) })
+  }
+}
+
+///|
 fn reply(j : Job, status : Int32, body : String) -> Unit {
   if j.ended {
     return
@@ -174,19 +201,26 @@ fn reply(j : Job, status : Int32, body : String) -> Unit {
     })
   }
   let choices = rows(r, "choices")
-  let retry = status == 0 ||
-    status == 408 ||
-    status == 409 ||
-    status == 429 ||
-    status >= 500 ||
-    (
-      status == 200 &&
-      (choices.is_empty() || str(choices[0], "finish_reason") == "")
+  let diag = field(r, "diag")
+  let detail = "http=\{status} request_id=\{str(diag,"request_id")} events=\{intv(diag,"events",0)} chars=\{intv(diag,"chars",0)}"
+  let kind = str(diag, "kind")
+  let code = str(diag, "code")
+  let upstream = intv(diag, "upstream_status", status)
+  let reason = "\{kind} code=\{code} upstream=\{upstream}"
+  if kind != "" || status != 200 || choices.is_empty() {
+    j.log("call \{j.turns} \{detail} failure=\{reason}")
+    if !retryable(status, diag) {
+      j.end("gateway failure \{detail} \{reason}")
+      return
+    }
+    let wait_status = if code == "rate_limit_exceeded" { 429 } else { upstream }
+    let delay = retry_delay(wait_status, j.retries, intv(diag, "retry_ms", 0))
+    if failed_call(j, "gateway " + reason) {
+      return
+    }
+    j.log(
+      "gateway retry \{j.retries}, http=\{status} upstream=\{upstream}, delay_ms=\{delay}",
     )
-  if retry && j.retries < 4 {
-    let delay = retry_delay(status, j.retries, intv(r, "retry_ms", 0))
-    j.retries += 1
-    j.log("gateway retry \{j.retries}, status \{status}, delay_ms=\{delay}")
     if j.left() <= j.reserve + delay.to_double() / 1000 {
       j.end("gateway retry budget")
       return
@@ -194,19 +228,19 @@ fn reply(j : Job, status : Int32, body : String) -> Unit {
     later(delay, fn() { think(j) })
     return
   }
-  if retry || status != 200 || choices.is_empty() {
-    j.end("model unavailable, HTTP \{status}")
-    return
-  }
-  j.retries = 0
+  j.log("call \{j.turns} \{detail} done_only=\{flag(diag,"done_only")}")
+  // A model reply consumes the attachments even if its plan is rejected.
+  // Transport failures above may retry with the original evidence.
+  j.images.clear()
+  j.image_index.clear()
   let choice = choices[0]
-  if str(choice, "finish_reason") != "stop" {
-    j.failures += 1
-    j.observe(
-      "incomplete",
-      bad("response ended early. No action executed. Split into smaller steps."),
-    )
-    later(1, fn() { think(j) })
+  let finish = str(choice, "finish_reason")
+  if finish != "stop" {
+    let code = match finish {
+      "length" | "content_filter" | "tool_calls" | "function_call" => finish
+      _ => "other_finish"
+    }
+    reject_reply(j, "incomplete", code)
     return
   }
   decide(j, str(field(choice, "message"), "content"))
@@ -247,17 +281,31 @@ fn think(j : Job) -> Unit {
   }
   j.turns += 1
   let stage = phase(j, turns_left, tokens_left)
-  let level = effort_for(stage, env("AURAZAN_EFFORT"))
+  let stream = env("MODEL_API").has_prefix("openai-compatible/")
+  let requested = env("AURAZAN_EFFORT")
+  let level = if stream &&
+    requested == "adaptive" &&
+    j.retries > 0 &&
+    stage == "visual" {
+    "medium"
+  } else {
+    effort_for(stage, requested)
+  }
+  let cap = if stream {
+    stream_limit(stage, tokens_left, j.retries)
+  } else {
+    tokens_left.min(32768)
+  }
   let req = request_body(
     name,
     messages(j, stage, turns_left, tokens_left),
     level,
-    tokens_left,
-    stream=env("MODEL_API").has_prefix("openai-compatible/"),
+    cap,
+    stream~,
   )
   let started = now()
   j.log(
-    "call \{j.turns} phase=\{stage} effort=\{level} remaining_output=\{tokens_left}",
+    "call \{j.turns} phase=\{stage} effort=\{level} max_tokens=\{cap} remaining_output=\{tokens_left}",
   )
   let ms = ((j.left() - j.reserve * 0.5).max(0.1).min(1450) * 1000).to_int()
   j.net = controller()

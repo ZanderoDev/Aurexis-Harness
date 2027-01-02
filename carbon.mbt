@@ -99,7 +99,7 @@ fn focus(stage : String) -> String {
     "close" =>
       "Use this turn to deliver and finish, or report partial with the exact gaps. No new exploration."
     "split" =>
-      "No complete action batch received. Emit one small action. Split large files into task-side steps before adopt."
+      "Correct the last error. Return exactly one small action inside {\"actions\":[{\"op\":\"...\"}]}. Replace the placeholder with a real operation and supply its fields. No prose, bare op or Markdown. Prior images expired. Read a needed image again before relying on it."
     "repair" =>
       "Address the first failed requirement or repeated result. Change the method, preserve verified work and recheck the affected outputs."
     "visual" =>
@@ -138,7 +138,7 @@ fn request_body(
   msgs : Array[Json],
   level : String,
   remaining : Int32,
-  stream? : Bool = false,
+  stream~ : Bool = false,
 ) -> Json {
   let req : Json = {
     "model": name,
@@ -150,7 +150,9 @@ fn request_body(
     obj(req)["stream_options"] = { "include_usage": true }
   }
   let leaf = model_leaf(name)
-  if leaf.has_prefix("gemini-") || leaf.has_prefix("claude-") {
+  if leaf == "gpt-6.3-astra" ||
+    leaf.has_prefix("gemini-") ||
+    leaf.has_prefix("claude-") {
     obj(req)["reasoning_effort"] = Json::string(level)
   }
   req

@@ -12,7 +12,7 @@ Manifest memilih `google-cloud/gemini-4-carbon`. Kit memasok nama model, URL pro
 | `AURAZAN_TURNS` | `"220"` | Jumlah percobaan per tugas termasuk retry, maksimum 600. |
 | `AURAZAN_OUTPUT_TOKENS` | `"800000"` | Batas kumulatif lokal berdasarkan completion_tokens yang dilaporkan, maksimum 800.000. Tidak mencakup biaya input atau panggilan yang kehilangan laporan usage. |
 
-Anggaran lokal ini merupakan pilihan desain yang perlu diukur. Mode `google-cloud` memakai Chat Completions non-streaming. Mode lokal `openai-compatible` meminta streaming SSE dengan statistik penggunaan. Untuk nama seperti `c/gemini-4-carbon`, AuraZan mempertahankan ID lengkap dan mengirim `reasoning_effort` sesuai tahap. Kedua mode memakai batas terkecil antara 32.768 token dan sisa anggaran keluaran. Jangan memasukkan kunci atau menimpa variabel `MODEL_*` di manifest. Lihat [alur Carbon dan rancangan eksperimen](AuraZan-Design.md#gemini-4-carbon).
+Anggaran lokal ini merupakan pilihan desain yang perlu diukur. Mode `google-cloud` memakai Chat Completions non-streaming. Mode lokal `openai-compatible` meminta streaming SSE dengan statistik penggunaan. Untuk nama seperti `c/gemini-4-carbon` dan `c/gpt-6.3-astra`, AuraZan mempertahankan ID lengkap dan mengirim `reasoning_effort` sesuai tahap. Mode resmi membatasi keluaran per panggilan pada 32.768 token. Dalam mode streaming batas awalnya 8.192 untuk tahap visual atau split dan 16.384 untuk tahap lain. Setiap retry membagi batas itu menjadi dua hingga 2.048 token. Sisa anggaran keluaran selalu menjadi batas atas. Saat retry visual dalam mode adaptif, effort turun ke medium. Jangan memasukkan kunci atau menimpa variabel `MODEL_*` di manifest. Lihat [alur Carbon dan rancangan eksperimen](AuraZan-Design.md#gemini-4-carbon).
 
 ## Jalankan
 
@@ -27,7 +27,17 @@ Proses kedua menerima WebSocket v1. Tanpa variabel model dari evaluator, server 
 
 Semua logika keputusan ada di berkas .mbt. Node menjalankan hasil kompilasi. FFI menyediakan primitif WebSocket, HTTP proksi, waktu, digest, kompresi, canvas dan decoding gambar/PDF. Dua peluncur Python di root memenuhi penamaan di halaman Kaggle. Keduanya hanya mengganti proses dengan Node. Manifest tidak memanggil Python. Kode tugas yang diminta pengguna, misalnya sebuah solution.py, dapat tetap ditulis ke kontainer tugas melalui relay.
 
-Untuk pengembangan dengan SDK yang sama di PATH, jalankan `moon check --target js`, `moon test --target js`, dan `moon build --target js --release`. Salin ulang `_build/js/release/build/aurazan.js` ke `aurazan.cjs` setelah build manual. Server membaca model_api dalam bentuk satu baris sederhana seperti pada manifest.
+Untuk pengembangan dengan SDK yang sama di PATH, jalankan `moon check --target js`, `moon test --target js`, dan `moon build --target js --release`. Salin ulang `_build/js/release/build/aurazan.js` ke `aurazan.cjs` setelah build manual. Sertakan `gateway.cjs` di samping `aurazan.cjs` dan jalankan `node --test gateway.test.cjs` untuk menguji parser SSE. Server membaca model_api dalam bentuk satu baris sederhana seperti pada manifest.
+
+## Diagnosis streaming
+
+Periksa log per panggilan. Kolom `http` mencatat status saat header diterima. Nilai 0 berarti klien belum menerima header. Kolom `request_id`, `events`, dan `chars` membantu melacak respons. Jumlah karakter hanya menghitung teks jawaban, tidak menunjukkan jumlah token yang ditagih. Jika ada `failure`, periksa jenis kegagalan, `code` dan status `upstream`. Error di dalam stream dapat terjadi sesudah HTTP 200.
+
+AuraZan tidak menjalankan aksi dari respons yang gagal atau terputus sebelum ada penanda akhir. Jika gateway hanya memberikan `[DONE]` tanpa `finish_reason`, klien hanya meneruskan objek JSON lengkap dengan 1–10 aksi bernama untuk pemeriksaan normal. Statistik penggunaan yang sudah diterima tetap dicatat jika stream gagal.
+
+Setelah empat panggilan gagal berturut-turut, AuraZan berhenti sebelum panggilan kelima. Gangguan gateway sementara, respons terpotong, dan kesalahan format memakai penghitung yang sama. Respons dengan 1–10 aksi bernama yang lolos pemeriksaan format mengatur ulang penghitung. Kesalahan permanen seperti API key tidak valid langsung menghentikan run.
+
+Log `rejected=format code=bare_op consecutive=1/4` berarti model mengirim satu operasi tanpa pembungkus `actions`. Tahap `split` meminta koreksi dengan contoh format. Gambar beserta indeksnya kedaluwarsa setelah respons model, termasuk respons terpotong atau salah format. Model dapat membaca ulang gambar yang diperlukan. Retry akibat gangguan transport mempertahankan lampiran. Jika stream menyertakan pesan lengkap setelah delta, klien memakai pesan lengkap sekali saja dan menolak isi yang bertentangan.
 
 ## Uji resmi
 
@@ -68,4 +78,3 @@ Cari teks `ready to submit` dan periksa semua peringatan. Kode keluar 0 saja tid
 ## Lisensi
 
 Perangkat lunak AuraZan Harness menggunakan Apache-2.0 dalam LICENSE. Dokumentasi orisinal menggunakan [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Dependensi membawa lisensinya masing-masing. Data kompetisi tunduk pada ketentuan penyelenggara dan tidak disertakan.
-

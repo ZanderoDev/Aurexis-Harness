@@ -279,28 +279,63 @@ fn advance(j : Job, actions : Array[Json], i : Int32) -> Unit {
 }
 
 ///|
-fn decide(j : Job, raw : String) -> Unit {
+// The pinned SDK exposes ParseError variants. Match only their tags so
+// duplicate keys and invalid input never appear in logs or repair prompts.
+#warnings("-alert_visibility")
+fn parse_plan(raw : String) -> Result[Json, String] {
   let text = raw.trim().to_owned()
-  let plan = if text.has_prefix("\u0060\u0060\u0060") &&
+  let json = if text.has_prefix("\u0060\u0060\u0060") &&
     text.has_suffix("\u0060\u0060\u0060") &&
     text.length() > 7 {
     let s = text[3:text.length() - 3].trim()
-    parse(s.strip_prefix("json").unwrap_or(s).trim().to_owned())
+    s.strip_prefix("json").unwrap_or(s).trim().to_owned()
   } else {
-    parse(text)
+    text
   }
-  let actions = rows(plan, "actions")
-  if actions.is_empty() || actions.length() > 10 {
-    j.failures += 1
-    j.observe(
-      "format",
-      bad("Return ONE valid JSON object with 1..10 actions. Split large work."),
+  let plan = @json.parse(json, reject_duplicate_keys=true) catch {
+    DuplicateKey(_, _) => return Err("duplicate_key")
+    InvalidEof => return Err("unexpected_eof")
+    DepthLimitExceeded => return Err("depth_limit")
+    _ => return Err("invalid_json")
+  }
+  guard plan is Object(fields) else { return Err("expected_object") }
+  if !fields.contains("actions") {
+    return Err(
+      if fields.contains("op") {
+        "bare_op"
+      } else {
+        "missing_actions"
+      },
     )
-    later(10, fn() { think(j) })
-    return
   }
-  j.images.clear()
-  j.image_index.clear()
+  guard field(plan, "actions") is Array(actions) else {
+    return Err("expected_actions_array")
+  }
+  if actions.is_empty() {
+    return Err("empty_actions")
+  }
+  if actions.length() > 10 {
+    return Err("too_many_actions")
+  }
+  for i, action in actions {
+    if str(action, "op").trim().is_empty() {
+      return Err("invalid_op_at_\{i}")
+    }
+  }
+  Ok(plan)
+}
+
+///|
+fn decide(j : Job, raw : String) -> Unit {
+  let plan = match parse_plan(raw) {
+    Ok(plan) => plan
+    Err(code) => {
+      reject_reply(j, "format", code)
+      return
+    }
+  }
+  j.retries = 0
+  let actions = rows(plan, "actions")
   if field(plan, "pin") is Array(ids) {
     if !pin_sources(j.pinned, j.hist, ids) {
       j.observe(

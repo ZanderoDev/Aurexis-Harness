@@ -19,6 +19,7 @@ unset MOON_HOME MOON_TOOLCHAIN_ROOT
 export PATH="$sdk/bin:$PATH"
 moon -C "$sdk/lib/core" bundle --target js --warn-list -a
 npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+node --test gateway.test.cjs
 moon check --target js
 moon test --target js
 moon build --release --target js

@@ -114,9 +114,89 @@ test "routed models retain the gateway ID and send adaptive effort" {
     assert_true(str(req, "reasoning_effort") == level)
     assert_true(field(req, "stream") == Json::boolean(true))
     assert_true(
-      field(field(req, "stream_options"), "include_usage") == Json::boolean(true),
+      field(field(req, "stream_options"), "include_usage") ==
+      Json::boolean(true),
     )
   }
   let other = request_body("c/other", [], "medium", 1024)
   assert_true(field(other, "reasoning_effort") == @json.null)
+}
+
+///|
+test "stream budget declines on retries and honors remaining allowance" {
+  assert_true(stream_limit("visual", 800000, 0) == 8192)
+  assert_true(stream_limit("visual", 800000, 1) == 4096)
+  assert_true(stream_limit("visual", 800000, 4) == 2048)
+  assert_true(stream_limit("design", 800000, 0) == 16384)
+  assert_true(stream_limit("work", 730, 2) == 730)
+}
+
+///|
+test "stream errors distinguish permanent failures and transient failures" {
+  assert_true(retryable(200, { "kind": "incomplete_stream" }))
+  assert_true(
+    retryable(200, { "kind": "stream_error", "upstream_status": 503 }),
+  )
+  assert_false(
+    retryable(200, { "kind": "stream_error", "upstream_status": 403 }),
+  )
+  assert_false(
+    retryable(200, { "kind": "stream_error", "code": "unsupported_parameter" }),
+  )
+  assert_false(retryable(401, { "kind": "http_error" }))
+  assert_true(retryable(429, { "kind": "http_error" }))
+  assert_true(retryable(0, { "kind": "transport" }))
+}
+
+///|
+test "action errors identify the violated contract without leaking content" {
+  for
+    pair in [
+      ("[]", "expected_object"),
+      ("{}", "missing_actions"),
+      ("{\"op\":\"exec\"}", "bare_op"),
+      ("{\"actions\":null}", "expected_actions_array"),
+      ("{\"actions\":[]}", "empty_actions"),
+      ("{\"actions\":[{},{},{},{},{},{},{},{},{},{},{}]}", "too_many_actions"),
+      ("{\"actions\":[{\"op\":\"read\"},{\"op\":\" \"}]}", "invalid_op_at_1"),
+      ("{\"secret\":1,\"secret\":2}", "duplicate_key"),
+      ("{\"actions\":[", "unexpected_eof"),
+      ("intro {\"actions\":[]}", "invalid_json"),
+    ] {
+    assert_true(parse_plan(pair.0) == Err(pair.1))
+  }
+  let plan = "{\"actions\":[{\"op\":\"inventory\",\"path\":\".\"}]}"
+  let fence = "\u0060\u0060\u0060"
+  assert_true(parse_plan(plan) == Ok(parse(plan)))
+  assert_true(
+    parse_plan(fence + "json\n" + plan + "\n" + fence) == Ok(parse(plan)),
+  )
+}
+
+///|
+test "four mixed failures stop before another call and expire both image lists" {
+  let j = prompt_job()
+  ignore(j.image("image/png", "aW1n", { "path": "/app/a.png" }))
+  for reason in ["format", "gateway", "incomplete"] {
+    assert_false(failed_call(j, reason))
+  }
+  reply(
+    j, 200, "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{}\"}}]}",
+  )
+  assert_true(j.ended && j.retries == 4 && j.seq == 0)
+  assert_true(j.images.is_empty() && j.image_index.is_empty())
+  assert_true(
+    str(parse(str(j.hist[0], "result")), "error").contains("missing_actions"),
+  )
+}
+
+///|
+test "valid batch breaks the failure streak and Astra receives selected effort" {
+  let j = prompt_job()
+  j.retries = 3
+  decide(j, "{\"actions\":[{\"op\":\"partial\",\"reason\":\"test\"}]}")
+  assert_true(j.ended && j.retries == 0)
+  let req = request_body("c/gpt-6.3-astra", [], "high", 8192, stream=true)
+  assert_true(str(req, "model") == "c/gpt-6.3-astra")
+  assert_true(str(req, "reasoning_effort") == "high")
 }
